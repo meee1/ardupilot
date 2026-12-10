@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 '''
 end-to-end check with the Linux kernel usbip client (vhci_hcd), no usbip
-userspace tools needed. Imports busid 1-1, hands the socket to vhci_hcd,
-then (for the SITL fake CDC-ACM device) echoes through /dev/ttyACMx.
+userspace tools needed. Imports each busid, hands its socket to vhci_hcd,
+then (for the SITL fake CDC-ACM loopback devices) echoes through each
+new /dev/ttyACMx.
 
-  sudo python3 libraries/AP_USBIP/tests/vhci_attach_test.py [host] [--keep]
+  sudo python3 libraries/AP_USBIP/tests/vhci_attach_test.py [host] [busid ...] [--keep]
 
---keep leaves the device attached (detach with: echo PORT > /sys/devices/platform/vhci_hcd.0/detach)
+busids default to 1-1. Against SITL with AP_USBIP_SITL_HUB=1 use 1-1.1 1-1.2.
+--keep leaves the devices attached (detach with: echo PORT > /sys/devices/platform/vhci_hcd.0/detach)
 '''
 import glob
 import os
@@ -18,6 +20,7 @@ import time
 VHCI = '/sys/devices/platform/vhci_hcd.0'
 args = [a for a in sys.argv[1:] if not a.startswith('--')]
 HOST = args[0] if args else '127.0.0.1'
+BUSIDS = args[1:] or ['1-1']
 KEEP = '--keep' in sys.argv
 
 
@@ -39,51 +42,58 @@ def free_hs_port():
     raise RuntimeError('no free vhci high-speed port')
 
 
-before = set(glob.glob('/dev/ttyACM*'))
-s = socket.create_connection((HOST, 3240), timeout=5)
-s.sendall(struct.pack('>HHI', 0x0111, 0x8003, 0) + b'1-1'.ljust(32, b'\0'))
-_, code, status = struct.unpack('>HHI', recv_exact(s, 8))
-assert code == 3 and status == 0, 'import refused'
-udev = recv_exact(s, 312)
-busnum, devnum, speed = struct.unpack('>III', udev[288:300])
-vid, pid = struct.unpack('>HH', udev[300:304])
-print('imported %04x:%04x speed %u' % (vid, pid, speed))
-s.settimeout(None)
+def attach(busid):
+    '''import busid and hand it to vhci_hcd, returns (port, vid, socket)'''
+    s = socket.create_connection((HOST, 3240), timeout=5)
+    s.sendall(struct.pack('>HHI', 0x0111, 0x8003, 0) + busid.encode().ljust(32, b'\0'))
+    _, code, status = struct.unpack('>HHI', recv_exact(s, 8))
+    assert code == 3 and status == 0, 'import of %s refused' % busid
+    udev = recv_exact(s, 312)
+    busnum, devnum, speed = struct.unpack('>III', udev[288:300])
+    vid, pid = struct.unpack('>HH', udev[300:304])
+    print('imported %s %04x:%04x speed %u' % (busid, vid, pid, speed))
+    s.settimeout(None)
+    port = free_hs_port()
+    with open(VHCI + '/attach', 'w') as f:
+        f.write('%u %u %u %u' % (port, s.fileno(), (busnum << 16) | devnum, speed))
+    print('attached %s on vhci port %u' % (busid, port))
+    return port, vid, s
 
-port = free_hs_port()
-with open(VHCI + '/attach', 'w') as f:
-    f.write('%u %u %u %u' % (port, s.fileno(), (busnum << 16) | devnum, speed))
-print('attached on vhci port %u' % port)
 
-# only the SITL fake device (1209:0001) loops bulk data back
-LOOPBACK = (vid, pid) == (0x1209, 0x0001)
-tty = None
-for _ in range(50):
-    new = set(glob.glob('/dev/ttyACM*')) - before
-    if new:
-        tty = new.pop()
-        break
-    time.sleep(0.2)
-
-if tty is None:
-    print('no new ttyACM, check dmesg / lsusb')
-else:
-    print('device enumerated as %s' % tty)
-if tty is not None and LOOPBACK:
+def echo(tty, msg):
     fd = os.open(tty, os.O_RDWR | os.O_NOCTTY)
     os.system('stty -F %s raw -echo' % tty)
-    msg = b'usbip loopback 0123456789' * 20
     os.write(fd, msg)
     got = b''
     t0 = time.time()
     while len(got) < len(msg) and time.time() - t0 < 5:
         got += os.read(fd, 4096)
     os.close(fd)
-    assert got == msg, 'echo mismatch: %r' % got[:64]
-    print('echo of %u bytes ok' % len(msg))
+    assert got == msg, 'echo mismatch on %s: %r' % (tty, got[:64])
+    print('echo of %u bytes on %s ok' % (len(msg), tty))
+
+
+before = set(glob.glob('/dev/ttyACM*'))
+attached = [attach(b) for b in BUSIDS]
+
+# only the SITL fake devices (vid 1209) loop bulk data back
+loopbacks = sum(1 for _, vid, _ in attached if vid == 0x1209)
+ttys = set()
+for _ in range(50):
+    ttys = set(glob.glob('/dev/ttyACM*')) - before
+    if len(ttys) >= len(attached):
+        break
+    time.sleep(0.2)
+print('new tty devices: %s' % (' '.join(sorted(ttys)) or 'none, check dmesg / lsusb'))
+
+if loopbacks:
+    assert len(ttys) >= loopbacks, 'expected %u new ttyACM' % loopbacks
+    for i, tty in enumerate(sorted(ttys)):
+        echo(tty, b'usbip loopback %u 0123456789' % i * 20)
 
 if not KEEP:
-    with open(VHCI + '/detach', 'w') as f:
-        f.write('%u' % port)
+    for port, _, _ in attached:
+        with open(VHCI + '/detach', 'w') as f:
+            f.write('%u' % port)
     print('detached')
-print('VHCI TEST PASSED' if tty and LOOPBACK else 'VHCI ATTACH DONE')
+print('VHCI TEST PASSED' if loopbacks else 'VHCI ATTACH DONE')

@@ -1,8 +1,9 @@
 #pragma once
 
 /*
-  minimal USB host controller interface used by AP_USBIP. One device
-  directly on the root port, no hubs. All calls come from one thread.
+  minimal USB host controller interface used by AP_USBIP. Transfers are
+  addressed, so devices behind a full speed hub on the root port work
+  too. All calls come from one thread.
  */
 
 #include "AP_USBIP_config.h"
@@ -27,9 +28,10 @@ public:
 
     // one transfer (URB) on one endpoint
     struct Xfer {
+        uint8_t addr;        // device address, below MAX_ADDR
         uint8_t ep;          // endpoint address, bit7 set for IN
         EpType type;
-        uint16_t mps;
+        uint16_t mps;        // max packet size, ep0's for CTRL
         uint8_t setup[8];    // CTRL only
         uint8_t *buf;
         uint32_t len;
@@ -45,6 +47,9 @@ public:
     static constexpr uint8_t SPEED_LOW = 1;
     static constexpr uint8_t SPEED_FULL = 2;
 
+    // device addresses used are 0..MAX_ADDR-1
+    static constexpr uint8_t MAX_ADDR = 16;
+
     virtual void init() = 0;
 
     // true when a device is attached
@@ -53,12 +58,8 @@ public:
     virtual bool port_enabled() = 0;
     virtual uint8_t speed() = 0;
 
-    // bus reset, leaves device at address 0. Blocking. Aborts all transfers
+    // root port bus reset, leaves the device at address 0. Blocking. Aborts all transfers
     virtual bool port_reset() = 0;
-
-    // address and ep0 max packet size used for subsequent transfers
-    uint8_t dev_addr;
-    uint8_t ep0_mps = 8;
 
     // start a transfer, false if no channel is free right now
     virtual bool start(Xfer &x) = 0;
@@ -70,8 +71,8 @@ public:
     virtual void cancel(Xfer &x) = 0;
 
     // next DATA PID back to DATA0
-    virtual void reset_toggle(uint8_t ep) = 0;
-    virtual void reset_all_toggles() = 0;
+    virtual void reset_toggle(uint8_t addr, uint8_t ep) = 0;
+    virtual void reset_all_toggles(uint8_t addr) = 0;
 };
 
 // implemented by the one backend built for this board

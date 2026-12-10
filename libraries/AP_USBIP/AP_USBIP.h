@@ -1,9 +1,15 @@
 #pragma once
 
 /*
-  USB/IP server: exports the single device attached to the USB host
-  port over TCP. Compatible with the Linux usbip client (vhci_hcd) and
-  usbip-win2 on Windows. The device shows up with busid "1-1".
+  USB/IP server: exports the devices attached to the USB host port over
+  TCP. Compatible with the Linux usbip client (vhci_hcd) and usbip-win2
+  on Windows.
+
+  A device directly on the port shows up with busid "1-1". If the port
+  has a full speed hub, each full speed device behind it is exported
+  separately as "1-1.N" (N is the hub port) and can be attached by a
+  different client. ponytail: one hub level only, hubs behind the hub
+  and low speed devices behind it are ignored.
  */
 
 #include "AP_USBIP_config.h"
@@ -19,11 +25,32 @@ public:
     void init();
 
 private:
+    // one device on the bus: [0] is on the root port, [n] on port n of a hub there
+    struct Dev {
+        SocketAPM *client;      // socket that has imported the device
+        uint32_t last_enum_ms;
+        uint16_t cfg_len;
+        uint8_t addr;           // USB address, also the usbip devnum
+        uint8_t port;           // hub port, 0 on the root port
+        uint8_t speed;
+        bool ok;                // enumerated and configured
+        uint8_t cur_config;
+        uint8_t dev_desc[18];
+        uint8_t alt[16];        // current alternate setting per interface
+        uint8_t cfg[1024];      // config descriptor for cur_config
+        char busid[8];
+        bool is_hub() const { return dev_desc[4] == 9; }
+        bool exported() const { return ok && !is_hub(); }
+    } devs[AP_USBIP_MAX_DEVS];
+    uint8_t hub_ports;          // ports in use on the root hub, 0 when no hub
+    uint32_t last_hub_poll_ms;
+
     struct Urb {
         AP_USBIP_HCD::Xfer x;
         uint32_t seqnum;
         uint32_t num_packets;   // echoed back in RET_SUBMIT
         uint32_t flags;
+        uint8_t dev;            // index into devs
         uint8_t key;            // endpoint key for in-order per-endpoint execution
         bool used;
         bool active;
@@ -31,31 +58,32 @@ private:
 
     AP_USBIP_HCD *hcd;
     SocketAPM *listen_sock;
-    SocketAPM *client;          // socket that has imported the device
-
-    bool device_ok;
-    uint8_t dev_desc[18];
-    uint8_t cfg[1024];          // config descriptor for cur_config
-    uint16_t cfg_len;
-    uint8_t cur_config;
-    uint8_t alt[16];            // current alternate setting per interface
 
     void thread();
-    bool enumerate();
-    int32_t ctrl_sync(uint8_t req_type, uint8_t req, uint16_t value, uint16_t index, uint8_t *buf, uint16_t len);
-    bool load_config(uint8_t value);
-    bool find_ep(uint8_t ep, AP_USBIP_HCD::EpType &type, uint16_t &mps) const;
+    int32_t ctrl_sync(uint8_t addr, uint8_t mps, uint8_t req_type, uint8_t req, uint16_t value, uint16_t index, uint8_t *buf, uint16_t len);
+    int32_t ctrl_sync(const Dev &d, uint8_t req_type, uint8_t req, uint16_t value, uint16_t index, uint8_t *buf, uint16_t len) {
+        return ctrl_sync(d.addr, d.dev_desc[7], req_type, req, value, index, buf, len);
+    }
+    bool load_config(Dev &d, uint8_t value);
+    bool enumerate(Dev &d);
+    void attach_root();
+    bool hub_init();
+    bool hub_port_status(uint8_t port, uint16_t &status, uint16_t &change);
+    bool hub_reset_port(Dev &d);
+    void hub_poll();
+    bool reset_device(Dev &d);
+    void detach(Dev &d);
+    bool find_ep(const Dev &d, uint8_t ep, AP_USBIP_HCD::EpType &type, uint16_t &mps) const;
 
     void handle_op(SocketAPM *s);
-    uint16_t fill_udev(uint8_t *p, bool with_interfaces) const;
+    uint16_t fill_udev(const Dev &d, uint8_t *p, bool with_interfaces) const;
 
-    bool read_cmd();
-    void submit(Urb &u);
+    bool read_cmd(uint8_t di);
     void start_urbs();
     void control_done(const Urb &u);
-    bool send_ret_submit(uint32_t seqnum, int32_t status, uint32_t actual, uint32_t num_packets, const uint8_t *data);
-    bool send_ret_unlink(uint32_t seqnum, int32_t status);
-    void drop_client();
+    bool send_ret_submit(Dev &d, uint32_t seqnum, int32_t status, uint32_t actual, uint32_t num_packets, const uint8_t *data);
+    bool send_ret_unlink(Dev &d, uint32_t seqnum, int32_t status);
+    void drop_client(Dev &d);
     void free_urb(Urb &u);
 
     static bool read_exact(SocketAPM *s, void *buf, uint32_t len);

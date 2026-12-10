@@ -1,6 +1,8 @@
 /*
   polled USB host driver for the STM32H7 OTG_FS core (Synopsys DWC2) in
-  slave (non-DMA) mode. One device on the root port, no hubs.
+  slave (non-DMA) mode. Transfers carry their device address, so a full
+  speed hub on the root port and the full speed devices behind it work.
+  Low speed devices behind a hub (PRE packets) are not supported.
 
   Each in-flight transfer owns a host channel and is moved one packet
   at a time. On NAK the channel is halted and the packet re-issued on
@@ -28,7 +30,7 @@
 
 extern const AP_HAL::HAL& hal;
 
-#define NUM_CH 8
+#define NUM_CH 16
 // HPRT bits that are write-1-to-clear, must be masked on read-modify-write
 #define HPRT_W1C (HPRT_PENA | HPRT_PCDET | HPRT_PENCHNG | HPRT_POCCHNG)
 #define MAX_ERRORS 3
@@ -43,8 +45,8 @@ public:
     bool start(Xfer &x) override;
     void poll() override;
     void cancel(Xfer &x) override;
-    void reset_toggle(uint8_t ep) override;
-    void reset_all_toggles() override;
+    void reset_toggle(uint8_t addr, uint8_t ep) override;
+    void reset_all_toggles(uint8_t addr) override;
 
 private:
     stm32_otg_t *const otg = OTG_FS;
@@ -68,10 +70,11 @@ private:
         int32_t result;
     } chans[NUM_CH];
 
-    // next DPID per endpoint number
-    uint32_t tog_in[16], tog_out[16];
+    // next DPID per device address and endpoint number
+    uint32_t tog_in[MAX_ADDR][16], tog_out[MAX_ADDR][16];
 
-    uint16_t mps_of(const Xfer &x) const { return x.type == EpType::CTRL ? ep0_mps : x.mps; }
+    static uint16_t mps_of(const Xfer &x) { return x.mps != 0 ? x.mps : 8; }
+    static uint8_t addr_of(const Xfer &x) { return x.addr < MAX_ADDR ? x.addr : 0; }
     bool start_packet(uint8_t ci);
     Next packet_done(uint8_t ci);
     void finish(uint8_t ci, Next next);
@@ -229,25 +232,31 @@ bool AP_USBIP_DWC2::port_reset()
         otg->HCFG = hcfg;
         otg->HFIR = ls ? 6000 : 48000;
     }
-    dev_addr = 0;
-    ep0_mps = 8;
-    reset_all_toggles();
+    for (uint8_t a=0; a<MAX_ADDR; a++) {
+        reset_all_toggles(a);
+    }
     return port_enabled();
 }
 
-void AP_USBIP_DWC2::reset_toggle(uint8_t ep)
+void AP_USBIP_DWC2::reset_toggle(uint8_t addr, uint8_t ep)
 {
+    if (addr >= MAX_ADDR) {
+        return;
+    }
     if (ep & 0x80) {
-        tog_in[ep & 0xF] = HCTSIZ_DPID_DATA0;
+        tog_in[addr][ep & 0xF] = HCTSIZ_DPID_DATA0;
     } else {
-        tog_out[ep & 0xF] = HCTSIZ_DPID_DATA0;
+        tog_out[addr][ep & 0xF] = HCTSIZ_DPID_DATA0;
     }
 }
 
-void AP_USBIP_DWC2::reset_all_toggles()
+void AP_USBIP_DWC2::reset_all_toggles(uint8_t addr)
 {
+    if (addr >= MAX_ADDR) {
+        return;
+    }
     for (uint8_t i=0; i<16; i++) {
-        tog_in[i] = tog_out[i] = HCTSIZ_DPID_DATA0;
+        tog_in[addr][i] = tog_out[addr][i] = HCTSIZ_DPID_DATA0;
     }
 }
 
@@ -294,7 +303,7 @@ bool AP_USBIP_DWC2::start_packet(uint8_t ci)
     case Stage::DATA:
         c.in = ctrl ? (x.setup[0] & 0x80) != 0 : (x.ep & 0x80) != 0;
         if (!ctrl) {
-            c.pid = c.in ? tog_in[epnum] : tog_out[epnum];
+            c.pid = c.in ? tog_in[addr_of(x)][epnum] : tog_out[addr_of(x)][epnum];
         }
         if (!c.in) {
             src = x.buf + x.actual;
@@ -325,7 +334,7 @@ bool AP_USBIP_DWC2::start_packet(uint8_t ci)
     hc.HCINT = 0xFFFFFFFFU;
     hc.HCTSIZ = HCTSIZ_XFRSIZ(c.in ? mps : len) | HCTSIZ_PKTCNT(1) | c.pid;
     uint32_t hcchar = HCCHAR_MPS(mps) | HCCHAR_EPNUM(epnum) | eptyp[uint8_t(x.type)] | HCCHAR_MCNT(1) |
-                      HCCHAR_DAD(dev_addr) | (c.in ? HCCHAR_EPDIR : 0);
+                      HCCHAR_DAD(x.addr) | (c.in ? HCCHAR_EPDIR : 0);
     if (periodic && (otg->HFNUM & 1U) == 0) {
         // schedule for the next (odd) frame
         hcchar |= HCCHAR_ODDFRM;
@@ -384,7 +393,7 @@ void AP_USBIP_DWC2::save_toggle(uint8_t ci)
         return;
     }
     const uint32_t pid = otg->hc[ci].HCTSIZ & HCTSIZ_DPID_MASK;
-    (c.in ? tog_in : tog_out)[c.x->ep & 0xF] = pid;
+    (c.in ? tog_in : tog_out)[addr_of(*c.x)][c.x->ep & 0xF] = pid;
 }
 
 // handle XFRC for one packet, return what to do next

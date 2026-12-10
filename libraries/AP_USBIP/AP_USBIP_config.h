@@ -25,3 +25,8 @@
 #ifndef AP_USBIP_MAX_URBS
 #define AP_USBIP_MAX_URBS 64
 #endif
+
+// devices tracked: the one on the root port, plus one per port of a hub there
+#ifndef AP_USBIP_MAX_DEVS
+#define AP_USBIP_MAX_DEVS 8
+#endif
