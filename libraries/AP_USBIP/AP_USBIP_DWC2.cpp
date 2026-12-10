@@ -1,8 +1,9 @@
 /*
   polled USB host driver for the STM32H7 OTG_FS core (Synopsys DWC2) in
-  slave (non-DMA) mode. Transfers carry their device address, so a full
-  speed hub on the root port and the full speed devices behind it work.
-  Low speed devices behind a hub (PRE packets) are not supported.
+  slave (non-DMA) mode. Transfers carry their device address and speed,
+  so a full speed hub on the root port and the devices behind it work.
+  For a low speed device behind the hub the core sends the PRE packets
+  itself when LSDEV is set and the root port runs at full speed.
 
   Each in-flight transfer owns a host channel and is moved one packet
   at a time. On NAK the channel is halted and the packet re-issued on
@@ -334,7 +335,7 @@ bool AP_USBIP_DWC2::start_packet(uint8_t ci)
     hc.HCINT = 0xFFFFFFFFU;
     hc.HCTSIZ = HCTSIZ_XFRSIZ(c.in ? mps : len) | HCTSIZ_PKTCNT(1) | c.pid;
     uint32_t hcchar = HCCHAR_MPS(mps) | HCCHAR_EPNUM(epnum) | eptyp[uint8_t(x.type)] | HCCHAR_MCNT(1) |
-                      HCCHAR_DAD(x.addr) | (c.in ? HCCHAR_EPDIR : 0);
+                      HCCHAR_DAD(x.addr) | (c.in ? HCCHAR_EPDIR : 0) | (x.ls ? HCCHAR_LSDEV : 0);
     if (periodic && (otg->HFNUM & 1U) == 0) {
         // schedule for the next (odd) frame
         hcchar |= HCCHAR_ODDFRM;

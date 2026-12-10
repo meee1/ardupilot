@@ -99,10 +99,11 @@ bool AP_USBIP::send_all(SocketAPM *s, const void *buf, uint32_t len)
   run one control transfer on ep0 to completion, for our own enumeration
   and hub handling. Returns bytes transferred or a negative errno
  */
-int32_t AP_USBIP::ctrl_sync(uint8_t addr, uint8_t mps, uint8_t req_type, uint8_t req, uint16_t value, uint16_t index, uint8_t *buf, uint16_t len)
+int32_t AP_USBIP::ctrl_sync(uint8_t addr, uint8_t mps, bool ls, uint8_t req_type, uint8_t req, uint16_t value, uint16_t index, uint8_t *buf, uint16_t len)
 {
     AP_USBIP_HCD::Xfer x {};
     x.addr = addr;
+    x.ls = ls;
     x.mps = mps;
     x.ep = req_type & 0x80;
     x.type = EpType::CTRL;
@@ -163,10 +164,11 @@ bool AP_USBIP::enumerate(Dev &d)
     d.addr = 0;
     d.cfg_len = 0;
     memset(d.dev_desc, 0, sizeof(d.dev_desc));
-    if (ctrl_sync(0, 8, 0x80, 6, 0x0100, 0, d.dev_desc, 8) != 8) {
+    const bool ls = d.speed == AP_USBIP_HCD::SPEED_LOW;
+    if (ctrl_sync(0, 8, ls, 0x80, 6, 0x0100, 0, d.dev_desc, 8) != 8) {
         return false;
     }
-    if (ctrl_sync(0, d.dev_desc[7], 0x00, 5, addr, 0, nullptr, 0) != 0) {
+    if (ctrl_sync(0, d.dev_desc[7], ls, 0x00, 5, addr, 0, nullptr, 0) != 0) {
         return false;
     }
     d.addr = addr;
@@ -256,11 +258,7 @@ bool AP_USBIP::hub_reset_port(Dev &d)
     if (!(change & HUB_C_RESET) || !(status & HUB_PORT_ENABLE)) {
         return false;
     }
-    if (status & HUB_PORT_LOW_SPEED) {
-        // would need PRE packets through the hub, not supported
-        return false;
-    }
-    d.speed = AP_USBIP_HCD::SPEED_FULL;
+    d.speed = (status & HUB_PORT_LOW_SPEED) ? AP_USBIP_HCD::SPEED_LOW : AP_USBIP_HCD::SPEED_FULL;
     // reset recovery time
     hal.scheduler->delay(10);
     return true;
@@ -541,6 +539,7 @@ bool AP_USBIP::read_cmd(uint8_t di)
 
     AP_USBIP_HCD::Xfer x {};
     x.addr = d.addr;
+    x.ls = d.speed == AP_USBIP_HCD::SPEED_LOW;
     x.ep = epnum | (dir_in ? 0x80 : 0);
     x.buf = buf;
     x.len = len;

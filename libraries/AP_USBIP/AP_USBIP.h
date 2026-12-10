@@ -9,7 +9,7 @@
   has a full speed hub, each full speed device behind it is exported
   separately as "1-1.N" (N is the hub port) and can be attached by a
   different client. ponytail: one hub level only, hubs behind the hub
-  and low speed devices behind it are ignored.
+  are ignored.
  */
 
 #include "AP_USBIP_config.h"
@@ -60,9 +60,9 @@ private:
     SocketAPM *listen_sock;
 
     void thread();
-    int32_t ctrl_sync(uint8_t addr, uint8_t mps, uint8_t req_type, uint8_t req, uint16_t value, uint16_t index, uint8_t *buf, uint16_t len);
+    int32_t ctrl_sync(uint8_t addr, uint8_t mps, bool ls, uint8_t req_type, uint8_t req, uint16_t value, uint16_t index, uint8_t *buf, uint16_t len);
     int32_t ctrl_sync(const Dev &d, uint8_t req_type, uint8_t req, uint16_t value, uint16_t index, uint8_t *buf, uint16_t len) {
-        return ctrl_sync(d.addr, d.dev_desc[7], req_type, req, value, index, buf, len);
+        return ctrl_sync(d.addr, d.dev_desc[7], d.speed == AP_USBIP_HCD::SPEED_LOW, req_type, req, value, index, buf, len);
     }
     bool load_config(Dev &d, uint8_t value);
     bool enumerate(Dev &d);

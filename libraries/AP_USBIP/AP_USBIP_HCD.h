@@ -2,8 +2,8 @@
 
 /*
   minimal USB host controller interface used by AP_USBIP. Transfers are
-  addressed, so devices behind a full speed hub on the root port work
-  too. All calls come from one thread.
+  addressed and carry the device speed, so full and low speed devices
+  behind a full speed hub on the root port work too. All calls come from one thread.
  */
 
 #include "AP_USBIP_config.h"
@@ -29,6 +29,7 @@ public:
     // one transfer (URB) on one endpoint
     struct Xfer {
         uint8_t addr;        // device address, below MAX_ADDR
+        bool ls;             // low speed device, PRE packets are sent if it is behind a hub
         uint8_t ep;          // endpoint address, bit7 set for IN
         EpType type;
         uint16_t mps;        // max packet size, ep0's for CTRL
