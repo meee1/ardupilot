@@ -1,0 +1,14 @@
+# CubeNode-ETH with the USB port used as a USB host. The attached
+# device is exported over the network with the USB/IP protocol
+# (TCP port 3240, busid 1-1), for Linux usbip and usbip-win2 clients.
+include ../CubeNode-ETH/hwdef.dat
+
+# no USB device (console/MAVLink) port, AP_USBIP drives PA11/PA12 as host
+undef OTG1
+undef SERIAL_ORDER
+SERIAL_ORDER EMPTY UART8
+
+define AP_USBIP_ENABLED 1
+
+# uses the stock CubeNode-ETH bootloader (same board ID), don't embed one
+define AP_BOOTLOADER_FLASHING_ENABLED 0
