@@ -170,6 +170,10 @@ void Networking_Periph::init(void)
         p.init();
     }
 #endif
+
+#if AP_USBIP_ENABLED
+    usbip.init();
+#endif
 }
 
 void Networking_Periph::update(void)

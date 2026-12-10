@@ -5,6 +5,7 @@
 #if AP_PERIPH_NETWORKING_ENABLED
 
 #include <AP_Networking/AP_Networking.h>
+#include <AP_USBIP/AP_USBIP.h>
 
 #ifndef HAL_PERIPH_NETWORK_NUM_PASSTHRU
 #define HAL_PERIPH_NETWORK_NUM_PASSTHRU 2
@@ -62,6 +63,10 @@ private:
 #endif // HAL_PERIPH_NETWORK_NUM_PASSTHRU
 
     AP_Networking networking_lib;
+
+#if AP_USBIP_ENABLED
+    AP_USBIP usbip;
+#endif
     bool got_addresses;
 
 #if AP_NETWORKING_BACKEND_PPP
