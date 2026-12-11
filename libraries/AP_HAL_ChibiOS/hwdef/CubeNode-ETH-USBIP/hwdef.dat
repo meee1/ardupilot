@@ -12,3 +12,6 @@ define AP_USBIP_ENABLED 1
 
 # uses the stock CubeNode-ETH bootloader (same board ID), don't embed one
 define AP_BOOTLOADER_FLASHING_ENABLED 0
+
+# half clock: sharing a 12Mbit USB port needs little CPU, runs cooler
+MCU_CLOCKRATE_MHZ 200
