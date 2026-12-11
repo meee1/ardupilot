@@ -12,6 +12,7 @@
 #include <AP_HAL/AP_HAL.h>
 #include <AP_Math/AP_Math.h>
 #include <AP_HAL/utility/sparse-endian.h>
+#include <AP_Common/ExpandingString.h>
 #include <GCS_MAVLink/GCS.h>
 #include <stdio.h>
 #include <string.h>
@@ -52,13 +53,33 @@ static_assert(AP_USBIP_MAX_DEVS >= 1 && AP_USBIP_MAX_DEVS < AP_USBIP_HCD::MAX_AD
 
 using EpType = AP_USBIP_HCD::EpType;
 
+AP_USBIP *AP_USBIP::_singleton;
+
 void AP_USBIP::init()
 {
+    _singleton = this;
     hcd = AP_USBIP_HCD_create();
     if (hcd == nullptr ||
         !hal.scheduler->thread_create(FUNCTOR_BIND_MEMBER(&AP_USBIP::thread, void),
                                       "usbip", 4096, AP_HAL::Scheduler::PRIORITY_IO, 0)) {
         GCS_SEND_TEXT(MAV_SEVERITY_ERROR, "usbip: init failed");
+    }
+}
+
+/*
+  for @SYS/usbip.txt (the web UI). ponytail: reads devs without a lock
+  while the server thread may be changing them; a device mid
+  (re)enumeration can show stale ids for one refresh
+ */
+void AP_USBIP::device_list(ExpandingString &s) const
+{
+    // header line so the file is never empty, which @SYS reports as missing
+    s.printf("# busid vid pid speed state\n");
+    for (const auto &d : devs) {
+        if (d.exported()) {
+            s.printf("%s %04x %04x %u %s\n", d.busid, le16toh_ptr(&d.dev_desc[8]), le16toh_ptr(&d.dev_desc[10]),
+                     unsigned(d.speed), d.client != nullptr ? "in-use" : "available");
+        }
     }
 }
 

@@ -19,10 +19,17 @@
 #include "AP_USBIP_HCD.h"
 #include <AP_HAL/utility/Socket.h>
 
+class ExpandingString;
+
 class AP_USBIP {
 public:
     // start the server thread
     void init();
+
+    // one line per exported device: busid vid pid speed in-use|available
+    void device_list(ExpandingString &s) const;
+
+    static AP_USBIP *get_singleton() { return _singleton; }
 
 private:
     // one device on the bus: [0] is on the root port, [n] on port n of a hub there
@@ -58,6 +65,7 @@ private:
 
     AP_USBIP_HCD *hcd;
     SocketAPM *listen_sock;
+    static AP_USBIP *_singleton;
 
     void thread();
     int32_t ctrl_sync(uint8_t addr, uint8_t mps, bool ls, uint8_t req_type, uint8_t req, uint16_t value, uint16_t index, uint8_t *buf, uint16_t len);
