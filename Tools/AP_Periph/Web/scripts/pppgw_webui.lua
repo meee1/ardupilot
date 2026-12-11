@@ -193,6 +193,7 @@ local DYNAMIC_PAGES = {
          <tr><td>Gateway</td><td><?lstr networking:address_to_str(networking:get_gateway_active()) ?></td></tr>
          <tr><td>MCU Temperature</td><td><?lstr string.format("%.1fC", analog:mcu_temperature()) ?></td></tr>
          </table>
+         <?lstr usb_devices_html() ?>
 ]]
 }
 
@@ -217,6 +218,40 @@ end
 if not sock_listen:listen(20) then
    periph:can_printf("WebServer: failed to listen")
    return
+end
+
+--[[
+   USB devices shared by AP_USBIP, with the commands to attach them.
+   Empty on boards without AP_USBIP, where @SYS/usbip.txt does not exist
+--]]
+function usb_devices_html()
+   local f = io.open("@SYS/usbip.txt", "r")
+   if not f then
+      return ""
+   end
+   local text = f:read(4096) or ""
+   f:close()
+   local ip = networking:address_to_str(networking:get_ip_active())
+   local speeds = { ["1"] = "low speed", ["2"] = "full speed" }
+   local rows = {}
+   for line in string.gmatch(text, "[^\n]+") do
+      local busid, vid, pid, speed, state = string.match(line, "^(%S+) (%x+) (%x+) (%d+) (%S+)$")
+      if busid then
+         local cmds
+         if state == "available" then
+            cmds = string.format([[<div class="usb-cmd"><span class="message">Linux</span><code>sudo usbip attach -r %s -b %s</code></div>
+<div class="usb-cmd"><span class="message">Windows</span><code>usbip.exe attach -r %s -b %s</code></div>]], ip, busid, ip, busid)
+         else
+            cmds = '<span class="message">In use by a client</span>'
+         end
+         rows[#rows+1] = string.format('<tr><td>%s<br><span class="message">%s:%s, %s</span></td><td>%s</td></tr>',
+                                       busid, vid:lower(), pid:lower(), speeds[speed] or "speed " .. speed, cmds)
+      end
+   end
+   if #rows == 0 then
+      return '<h3>USB devices</h3><p class="message">No USB devices connected</p>'
+   end
+   return '<h3>USB devices</h3><table class="status-table">' .. table.concat(rows, "\n") .. '</table>'
 end
 
 function hms_uptime()
