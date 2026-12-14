@@ -631,7 +631,15 @@ void AP_USBIP::start_urbs()
         }
         bool blocked = false;
         for (const auto &o : urbs) {
-            if (&o != &u && o.used && o.key == u.key && (o.active || int32_t(o.seqnum - u.seqnum) < 0)) {
+            if (&o == &u || !o.used) {
+                continue;
+            }
+            const bool older = int32_t(o.seqnum - u.seqnum) < 0;
+            // an older CLEAR_FEATURE(ENDPOINT_HALT) for this endpoint must finish first, the
+            // Windows client sends it and the next transfer without waiting for the reply
+            const bool clearing = older && o.dev == u.dev && o.x.type == EpType::CTRL &&
+                                  o.x.setup[0] == 0x02 && o.x.setup[1] == 1 && o.x.setup[4] == u.x.ep;
+            if (clearing || (o.key == u.key && (o.active || older))) {
                 blocked = true;
                 break;
             }
