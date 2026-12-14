@@ -28,6 +28,7 @@ public:
 
     // one line per exported device: busid vid pid speed in-use|available
     void device_list(ExpandingString &s) const;
+    void device_trace(ExpandingString &s) const;
 
     static AP_USBIP *get_singleton() { return _singleton; }
 

@@ -71,7 +71,7 @@ void AP_USBIP::init()
   while the server thread may be changing them; a device mid
   (re)enumeration can show stale ids for one refresh
  */
-// trace of the first USB host events after a client imports a device, appended to @SYS/usbip.txt
+// trace of the first USB host events after a client imports a device, read from @SYS/usbip_trace.txt
 struct UsbipDbgEv { uint32_t t, a, b; uint8_t ci; char ev; };
 extern UsbipDbgEv usbip_dbg[1000];
 extern uint16_t usbip_dbg_n;
@@ -87,7 +87,12 @@ void AP_USBIP::device_list(ExpandingString &s) const
                      unsigned(d.speed), d.client != nullptr ? "in-use" : "available");
         }
     }
-    s.printf("# dbg %u\n", usbip_dbg_n);
+}
+
+// the event trace, kept out of device_list() which the web UI polls every second
+void AP_USBIP::device_trace(ExpandingString &s) const
+{
+    s.printf("# usbip trace, %u events\n", usbip_dbg_n);
     for (uint16_t i=0; i<usbip_dbg_n; i++) {
         const auto &e = usbip_dbg[i];
         s.printf("%lu %c %u %08lx %08lx\n", (unsigned long)e.t, e.ev, e.ci, (unsigned long)e.a, (unsigned long)e.b);
