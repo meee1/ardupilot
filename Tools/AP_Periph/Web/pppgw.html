@@ -232,6 +232,12 @@ function render_usb(devices, ip) {
     const row = table.insertRow();
     const name = row.insertCell();
     name.appendChild(document.createTextNode(device.busid));
+    // some devices report the same string for both
+    const label = [...new Set([device.manufacturer, device.product].filter(Boolean))].join(' ');
+    if (label) {
+      name.appendChild(element('br'));
+      name.appendChild(element('span', null, label));
+    }
     name.appendChild(element('br'));
     name.appendChild(element('span', 'message', device.vid + ':' + device.pid + ', ' + (speeds[device.speed] || 'speed ' + device.speed)));
     const commands = row.insertCell();

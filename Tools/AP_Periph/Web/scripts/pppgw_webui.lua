@@ -227,11 +227,13 @@ local function usb_devices_json()
    f:close()
    local devs = {}
    for line in string.gmatch(text, "[^\n]+") do
-      local busid, vid, pid, speed, state = string.match(line, "^([%d.-]+) (%x+) (%x+) (%d+) (%S+)$")
+      local busid, vid, pid, speed, state, manufacturer, product =
+         string.match(line, "^([%d.-]+) (%x+) (%x+) (%d+) (%S+)\t([^\t]*)\t([^\t]*)$")
       if busid then
-         devs[#devs+1] = string.format('{"busid":%s,"vid":%s,"pid":%s,"speed":%s,"in_use":%s}',
+         devs[#devs+1] = string.format('{"busid":%s,"vid":%s,"pid":%s,"speed":%s,"in_use":%s,"manufacturer":%s,"product":%s}',
                                        json_str(busid), json_str(vid:lower()), json_str(pid:lower()),
-                                       speed, state == "in-use" and "true" or "false")
+                                       speed, state == "in-use" and "true" or "false",
+                                       json_str(manufacturer), json_str(product))
       end
    end
    return "[" .. table.concat(devs, ",") .. "]"
