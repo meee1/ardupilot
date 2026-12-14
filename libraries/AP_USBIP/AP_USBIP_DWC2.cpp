@@ -318,6 +318,18 @@ bool AP_USBIP_DWC2::start_packet(uint8_t ci)
         break;
     }
 
+    if (!ctrl && !c.in) {
+        // some devices (e.g. Genesys 05e3:0751 card reader) ACK but drop a bulk OUT
+        // packet that arrives while they are servicing a control transfer, so hold
+        // OUT packets to a device until its control transfer has finished
+        for (uint8_t i=0; i<NUM_CH; i++) {
+            const Chan &o = chans[i];
+            if (i != ci && o.state != State::IDLE && o.x != nullptr && o.x->type == EpType::CTRL && o.x->addr == x.addr) {
+                return false;
+            }
+        }
+    }
+
     const bool periodic = x.type == EpType::INTR;
     if (!c.in) {
         const uint32_t sts = periodic ? otg->HPTXSTS : otg->HNPTXSTS;
