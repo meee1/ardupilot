@@ -33,9 +33,9 @@ extern const AP_HAL::HAL& hal;
 
 // trace of the first USB host events after a client imports a device, read from @SYS/usbip_trace.txt
 struct UsbipDbgEv { uint32_t t, a, b; uint8_t ci; char ev; };
-UsbipDbgEv usbip_dbg[1000];
-uint16_t usbip_dbg_n;
-bool usbip_dbg_on;
+extern UsbipDbgEv usbip_dbg[1000];
+extern uint16_t usbip_dbg_n;
+extern bool usbip_dbg_on;
 static void dbg(char ev, uint8_t ci, uint32_t a, uint32_t b)
 {
     if (usbip_dbg_on && usbip_dbg_n < ARRAY_SIZE(usbip_dbg)) {

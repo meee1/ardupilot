@@ -73,9 +73,9 @@ void AP_USBIP::init()
  */
 // trace of the first USB host events after a client imports a device, read from @SYS/usbip_trace.txt
 struct UsbipDbgEv { uint32_t t, a, b; uint8_t ci; char ev; };
-extern UsbipDbgEv usbip_dbg[1000];
-extern uint16_t usbip_dbg_n;
-extern bool usbip_dbg_on;
+UsbipDbgEv usbip_dbg[1000];
+uint16_t usbip_dbg_n;
+bool usbip_dbg_on;
 
 void AP_USBIP::device_list(ExpandingString &s) const
 {
