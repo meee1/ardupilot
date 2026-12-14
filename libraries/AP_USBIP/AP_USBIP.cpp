@@ -80,11 +80,11 @@ bool usbip_dbg_on;
 void AP_USBIP::device_list(ExpandingString &s) const
 {
     // header line so the file is never empty, which @SYS reports as missing
-    s.printf("# busid vid pid speed state\n");
+    s.printf("# busid vid pid speed state<TAB>manufacturer<TAB>product\n");
     for (const auto &d : devs) {
         if (d.exported()) {
-            s.printf("%s %04x %04x %u %s\n", d.busid, le16toh_ptr(&d.dev_desc[8]), le16toh_ptr(&d.dev_desc[10]),
-                     unsigned(d.speed), d.client != nullptr ? "in-use" : "available");
+            s.printf("%s %04x %04x %u %s\t%s\t%s\n", d.busid, le16toh_ptr(&d.dev_desc[8]), le16toh_ptr(&d.dev_desc[10]),
+                     unsigned(d.speed), d.client != nullptr ? "in-use" : "available", d.manufacturer, d.product);
         }
     }
 }
@@ -218,9 +218,36 @@ bool AP_USBIP::enumerate(Dev &d)
     d.cur_config = d.cfg[5];
     memset(d.alt, 0, sizeof(d.alt));
     hcd->reset_all_toggles(d.addr);
+
+    // names for the device list, in the first language the device offers
+    uint8_t langs[4];
+    const uint16_t lang = ctrl_sync(d, 0x80, 6, 0x0300, 0, langs, sizeof(langs)) == sizeof(langs) ? le16toh_ptr(&langs[2]) : 0x0409;
+    read_string(d, d.dev_desc[14], lang, d.manufacturer, sizeof(d.manufacturer));
+    read_string(d, d.dev_desc[15], lang, d.product, sizeof(d.product));
     GCS_SEND_TEXT(MAV_SEVERITY_INFO, "usbip: %s %s %04x:%04x ready", d.busid, d.is_hub() ? "hub" : "device",
                   le16toh_ptr(&d.dev_desc[8]), le16toh_ptr(&d.dev_desc[10]));
     return true;
+}
+
+// read a string descriptor as printable ASCII (others become '?'), empty if the device has none
+void AP_USBIP::read_string(const Dev &d, uint8_t index, uint16_t lang, char *out, uint8_t out_len)
+{
+    out[0] = 0;
+    uint8_t buf[2 + 2*31];
+    const int32_t n = index == 0 ? 0 : ctrl_sync(d, 0x80, 6, 0x0300 | index, lang, buf, sizeof(buf));
+    if (n < 2 || buf[1] != 3) {
+        return;
+    }
+    const int32_t end = MIN(n, int32_t(buf[0]));
+    uint8_t len = 0;
+    for (int32_t i=2; i+1 < end && len+1 < out_len; i+=2) {
+        const uint16_t c = le16toh_ptr(&buf[i]);
+        out[len++] = (c >= 0x20 && c < 0x7F) ? char(c) : '?';
+    }
+    while (len > 0 && out[len-1] == ' ') {
+        len--;
+    }
+    out[len] = 0;
 }
 
 // reset and enumerate whatever is on the root port, and power up its ports if it is a hub

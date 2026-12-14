@@ -47,6 +47,8 @@ private:
         uint8_t alt[16];        // current alternate setting per interface
         uint8_t cfg[1024];      // config descriptor for cur_config
         char busid[8];
+        char manufacturer[32];  // device strings as printable ASCII, empty if none
+        char product[32];
         bool is_hub() const { return dev_desc[4] == 9; }
         bool exported() const { return ok && !is_hub(); }
     } devs[AP_USBIP_MAX_DEVS];
@@ -75,6 +77,7 @@ private:
     }
     bool load_config(Dev &d, uint8_t value);
     bool enumerate(Dev &d);
+    void read_string(const Dev &d, uint8_t index, uint16_t lang, char *out, uint8_t out_len);
     void attach_root();
     bool hub_init();
     bool hub_port_status(uint8_t port, uint16_t &status, uint16_t &change);
