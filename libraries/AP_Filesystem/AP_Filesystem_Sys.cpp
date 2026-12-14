@@ -64,6 +64,7 @@ static const SysFileList sysfs_file_list[] = {
 #endif
 #if AP_USBIP_ENABLED
     {"usbip.txt"},
+    {"usbip_trace.txt"},
 #endif
 };
 
@@ -133,6 +134,9 @@ int AP_Filesystem_Sys::open(const char *fname, int flags, bool allow_absolute_pa
 #if AP_USBIP_ENABLED
     if (strcmp(fname, "usbip.txt") == 0 && AP_USBIP::get_singleton() != nullptr) {
         AP_USBIP::get_singleton()->device_list(*r.str);
+    }
+    if (strcmp(fname, "usbip_trace.txt") == 0 && AP_USBIP::get_singleton() != nullptr) {
+        AP_USBIP::get_singleton()->device_trace(*r.str);
     }
 #endif
 #if HAL_NUM_CAN_IFACES > 0
