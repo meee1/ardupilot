@@ -15,3 +15,7 @@ define AP_BOOTLOADER_FLASHING_ENABLED 0
 
 # half clock: sharing a 12Mbit USB port needs little CPU, runs cooler
 MCU_CLOCKRATE_MHZ 200
+
+# CubePilot OUI, refer to https://maclookup.app/vendors/cubepilot-pty-ltd
+# lower 3 bytes are replaced with a CRC of the MCU UID
+define AP_NETWORKING_DEFAULT_MAC_ADDR "A8:B0:28:00:00:00"
