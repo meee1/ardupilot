@@ -182,20 +182,7 @@ local MIME_TYPES = {
 --[[
  builtin dynamic pages
 --]]
-local DYNAMIC_PAGES = {
-   ["@DYNAMIC/board_status.shtml"] = [[
-         <table class="status-table">
-         <tr><td>Firmware</td><td><?lstr FWVersion:string() ?></td></tr>
-         <tr><td>GIT Hash</td><td><?lstr FWVersion:hash() ?></td></tr>
-         <tr><td>Uptime</td><td><?lstr hms_uptime() ?></td></tr>
-         <tr><td>IP</td><td><?lstr networking:address_to_str(networking:get_ip_active()) ?></td></tr>
-         <tr><td>Netmask</td><td><?lstr networking:address_to_str(networking:get_netmask_active()) ?></td></tr>
-         <tr><td>Gateway</td><td><?lstr networking:address_to_str(networking:get_gateway_active()) ?></td></tr>
-         <tr><td>MCU Temperature</td><td><?lstr string.format("%.1fC", analog:mcu_temperature()) ?></td></tr>
-         </table>
-         <?lstr usb_devices_html() ?>
-]]
-}
+local DYNAMIC_PAGES = {}
 
 -- large browser assets stay in ROMFS instead of consuming the Lua heap
 local ROMFS_PAGES = {
@@ -220,45 +207,44 @@ if not sock_listen:listen(20) then
    return
 end
 
+-- quote a string for JSON
+local function json_str(v)
+   return '"' .. string.gsub(tostring(v), '[%c"\\]', function(c)
+      return string.format("\\u%04x", string.byte(c))
+   end) .. '"'
+end
+
 --[[
-   USB devices shared by AP_USBIP, with the commands to attach them.
-   Empty on boards without AP_USBIP, where @SYS/usbip.txt does not exist
+   USB devices shared by AP_USBIP as a JSON array, "null" on boards
+   without AP_USBIP, where @SYS/usbip.txt does not exist
 --]]
-function usb_devices_html()
+local function usb_devices_json()
    local f = io.open("@SYS/usbip.txt", "r")
    if not f then
-      return ""
+      return "null"
    end
    local text = f:read(4096) or ""
    f:close()
-   local ip = networking:address_to_str(networking:get_ip_active())
-   local speeds = { ["1"] = "low speed", ["2"] = "full speed" }
-   local rows = {}
+   local devs = {}
    for line in string.gmatch(text, "[^\n]+") do
-      local busid, vid, pid, speed, state = string.match(line, "^(%S+) (%x+) (%x+) (%d+) (%S+)$")
+      local busid, vid, pid, speed, state = string.match(line, "^([%d.-]+) (%x+) (%x+) (%d+) (%S+)$")
       if busid then
-         local cmds
-         if state == "available" then
-            cmds = string.format([[<div class="usb-cmd"><span class="message">Linux</span><code>sudo usbip attach -r %s -b %s</code></div>
-<div class="usb-cmd"><span class="message">Windows</span><code>usbip.exe attach -r %s -b %s</code></div>]], ip, busid, ip, busid)
-         else
-            cmds = '<span class="message">In use by a client</span>'
-         end
-         rows[#rows+1] = string.format('<tr><td>%s<br><span class="message">%s:%s, %s</span></td><td>%s</td></tr>',
-                                       busid, vid:lower(), pid:lower(), speeds[speed] or "speed " .. speed, cmds)
+         devs[#devs+1] = string.format('{"busid":%s,"vid":%s,"pid":%s,"speed":%s,"in_use":%s}',
+                                       json_str(busid), json_str(vid:lower()), json_str(pid:lower()),
+                                       speed, state == "in-use" and "true" or "false")
       end
    end
-   if #rows == 0 then
-      return '<h3>USB devices</h3><p class="message">No USB devices connected</p>'
-   end
-   return '<h3>USB devices</h3><table class="status-table">' .. table.concat(rows, "\n") .. '</table>'
+   return "[" .. table.concat(devs, ",") .. "]"
 end
 
-function hms_uptime()
-   local s = (millis()/1000):toint()
-   local min = math.floor(s / 60) % 60
-   local hr = math.floor(s / 3600)
-   return string.format("%u hours %u minutes %u seconds", hr, min, s%60)
+-- board state for the Status tab, polled every second
+local function status_json()
+   return string.format('{"firmware":%s,"git":%s,"uptime_s":%u,"ip":%s,"netmask":%s,"gateway":%s,"mcu_temp":%.1f,"usb":%s}',
+                        json_str(FWVersion:string()), json_str(FWVersion:hash()), (millis()/1000):toint(),
+                        json_str(networking:address_to_str(networking:get_ip_active())),
+                        json_str(networking:address_to_str(networking:get_netmask_active())),
+                        json_str(networking:address_to_str(networking:get_gateway_active())),
+                        analog:mcu_temperature(), usb_devices_json())
 end
 
 --[[
@@ -942,6 +928,12 @@ local function Client(sock, idx)
       local request_path, query = string.match(path, "^([^?]*)[?]?(.*)$")
       if request_path == "/@DYNAMIC/param_set.shtml" then
          self.parameter_set(query)
+         return
+      end
+      if request_path == "/@DYNAMIC/status.json" then
+         self.send_header(200, "OK", {["Content-Type"]="application/json",
+                                      ["Cache-Control"]="no-cache, no-store, max-age=0"})
+         self.sendstring(status_json())
          return
       end
 

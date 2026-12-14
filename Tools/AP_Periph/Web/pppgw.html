@@ -132,6 +132,7 @@ const PARAMETER_TYPES = {
 let gatewayParameters = [];
 let statusLoading = false;
 let statusTimer = null;
+let lastUsbDevices = null;
 let rebootPending = false;
 
 document.addEventListener('DOMContentLoaded', pppgw_init);
@@ -159,19 +160,93 @@ async function refresh_status() {
   statusLoading = true;
   statusTimer = null;
   try {
-    const response = await fetch('/@DYNAMIC/board_status.shtml', { cache: 'no-store' });
+    const response = await fetch('/@DYNAMIC/status.json', { cache: 'no-store' });
     if (response.ok) {
-      const status = await response.text();
+      const status = await response.json();
       if (!rebootPending) {
-        document.getElementById('board_status').innerHTML = status;
+        render_status(status);
       }
     }
+  } catch (error) {
+    // keep the last values, the next poll retries
   } finally {
     statusLoading = false;
     if (!rebootPending && document.getElementById('tab-status').classList.contains('active')) {
       statusTimer = window.setTimeout(refresh_status, 1000);
     }
   }
+}
+
+function format_uptime(seconds) {
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor(seconds / 60) % 60;
+  return h + ' hours ' + m + ' minutes ' + (seconds % 60) + ' seconds';
+}
+
+function render_status(status) {
+  const values = {
+    firmware: status.firmware,
+    git: status.git,
+    uptime: format_uptime(status.uptime_s),
+    ip: status.ip,
+    netmask: status.netmask,
+    gateway: status.gateway,
+    mcu_temp: status.mcu_temp.toFixed(1) + 'C'
+  };
+  Object.keys(values).forEach(function(key) {
+    document.getElementById('status-' + key).textContent = values[key];
+  });
+  // rebuild the USB list only when it changes, so selecting a command to copy survives the poll
+  const usb = JSON.stringify(status.usb);
+  if (usb !== lastUsbDevices) {
+    lastUsbDevices = usb;
+    render_usb(status.usb, status.ip);
+  }
+}
+
+function element(tag, className, text) {
+  const item = document.createElement(tag);
+  if (className) {
+    item.className = className;
+  }
+  if (text !== undefined) {
+    item.textContent = text;
+  }
+  return item;
+}
+
+function render_usb(devices, ip) {
+  const section = document.getElementById('usb-devices');
+  section.replaceChildren();
+  if (devices === null) {
+    return;
+  }
+  section.appendChild(element('h3', null, 'USB devices'));
+  if (devices.length === 0) {
+    section.appendChild(element('p', 'message', 'No USB devices connected'));
+    return;
+  }
+  const speeds = { 1: 'low speed', 2: 'full speed' };
+  const table = element('table', 'status-table');
+  devices.forEach(function(device) {
+    const row = table.insertRow();
+    const name = row.insertCell();
+    name.appendChild(document.createTextNode(device.busid));
+    name.appendChild(element('br'));
+    name.appendChild(element('span', 'message', device.vid + ':' + device.pid + ', ' + (speeds[device.speed] || 'speed ' + device.speed)));
+    const commands = row.insertCell();
+    if (device.in_use) {
+      commands.appendChild(element('span', 'message', 'In use by a client'));
+      return;
+    }
+    [['Linux', 'sudo usbip attach -r '], ['Windows', 'usbip.exe attach -r ']].forEach(function(os) {
+      const line = element('div', 'usb-cmd');
+      line.appendChild(element('span', 'message', os[0]));
+      line.appendChild(element('code', null, os[1] + ip + ' -b ' + device.busid));
+      commands.appendChild(line);
+    });
+  });
+  section.appendChild(table);
 }
 
 function select_tab(name) {
@@ -465,7 +540,16 @@ async function save_parameter(parameter, input, button, result, row) {
 
     <section id="tab-status" class="tab-panel active" role="tabpanel">
       <div class="card">
-        <div id="board_status">Loading status...</div>
+        <table class="status-table">
+          <tr><td>Firmware</td><td id="status-firmware">Loading...</td></tr>
+          <tr><td>GIT Hash</td><td id="status-git"></td></tr>
+          <tr><td>Uptime</td><td id="status-uptime"></td></tr>
+          <tr><td>IP</td><td id="status-ip"></td></tr>
+          <tr><td>Netmask</td><td id="status-netmask"></td></tr>
+          <tr><td>Gateway</td><td id="status-gateway"></td></tr>
+          <tr><td>MCU Temperature</td><td id="status-mcu_temp"></td></tr>
+        </table>
+        <div id="usb-devices"></div>
         <div class="actions">
           <button id="reboot-button" class="button danger reboot-button" type="button">Reboot</button>
           <button id="fwupdate-button" class="button reboot-button" type="button">Reboot for firmware update</button>
