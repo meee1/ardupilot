@@ -71,6 +71,12 @@ void AP_USBIP::init()
   while the server thread may be changing them; a device mid
   (re)enumeration can show stale ids for one refresh
  */
+// trace of the first USB host events after a client imports a device, appended to @SYS/usbip.txt
+struct UsbipDbgEv { uint32_t t, a, b; uint8_t ci; char ev; };
+extern UsbipDbgEv usbip_dbg[1000];
+extern uint16_t usbip_dbg_n;
+extern bool usbip_dbg_on;
+
 void AP_USBIP::device_list(ExpandingString &s) const
 {
     // header line so the file is never empty, which @SYS reports as missing
@@ -80,6 +86,11 @@ void AP_USBIP::device_list(ExpandingString &s) const
             s.printf("%s %04x %04x %u %s\n", d.busid, le16toh_ptr(&d.dev_desc[8]), le16toh_ptr(&d.dev_desc[10]),
                      unsigned(d.speed), d.client != nullptr ? "in-use" : "available");
         }
+    }
+    s.printf("# dbg %u\n", usbip_dbg_n);
+    for (uint16_t i=0; i<usbip_dbg_n; i++) {
+        const auto &e = usbip_dbg[i];
+        s.printf("%lu %c %u %08lx %08lx\n", (unsigned long)e.t, e.ev, e.ci, (unsigned long)e.a, (unsigned long)e.b);
     }
 }
 
@@ -430,6 +441,8 @@ void AP_USBIP::handle_op(SocketAPM *s)
                 // a previous client can leave it wedged (e.g. mass storage waiting for a
                 // reset recovery the Windows client never sends)
                 d.ok = reset_device(d);
+                usbip_dbg_n = 0;
+                usbip_dbg_on = true;
                 if (!d.ok) {
                     break;
                 }

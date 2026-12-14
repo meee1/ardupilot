@@ -31,6 +31,18 @@
 
 extern const AP_HAL::HAL& hal;
 
+// trace of the first USB host events after a client imports a device, appended to @SYS/usbip.txt
+struct UsbipDbgEv { uint32_t t, a, b; uint8_t ci; char ev; };
+UsbipDbgEv usbip_dbg[1000];
+uint16_t usbip_dbg_n;
+bool usbip_dbg_on;
+static void dbg(char ev, uint8_t ci, uint32_t a, uint32_t b)
+{
+    if (usbip_dbg_on && usbip_dbg_n < ARRAY_SIZE(usbip_dbg)) {
+        usbip_dbg[usbip_dbg_n++] = {AP_HAL::micros(), a, b, ci, ev};
+    }
+}
+
 #define NUM_CH 16
 // HPRT bits that are write-1-to-clear, must be masked on read-modify-write
 #define HPRT_W1C (HPRT_PENA | HPRT_PCDET | HPRT_PENCHNG | HPRT_POCCHNG)
@@ -190,6 +202,7 @@ void AP_USBIP_DWC2::request_halt(uint8_t ci)
         hcchar |= HCCHAR_CHENA;
     }
     hc.HCCHAR = hcchar;
+    dbg('H', ci, hcchar, queue_space);
 }
 
 bool AP_USBIP_DWC2::port_enabled()
@@ -274,6 +287,7 @@ bool AP_USBIP_DWC2::start(Xfer &x)
         x.status = 0;
         x.done = false;
         c.stage = x.type == EpType::CTRL ? Stage::SETUP : Stage::DATA;
+        dbg('A', ci, x.ep | (uint32_t(x.type) << 8) | (uint32_t(x.addr) << 16), x.len);
         if (!start_packet(ci)) {
             c.state = State::PENDING;
         }
@@ -353,6 +367,7 @@ bool AP_USBIP_DWC2::start_packet(uint8_t ci)
         hcchar |= HCCHAR_ODDFRM;
     }
     hc.HCCHAR = hcchar | HCCHAR_CHENA;
+    dbg('S', ci, hcchar, hc.HCTSIZ | (uint32_t(c.stage) << 30));
 
     for (uint16_t i=0; i<len; i+=4) {
         uint32_t w = 0;
@@ -375,13 +390,18 @@ void AP_USBIP_DWC2::drain_rx()
         const uint8_t pktsts = (st >> 17) & 0xF;
         if (pktsts != 2) {
             // transfer complete / toggle error / halted markers carry no data
+            dbg('r', ci, st, 0);
             continue;
         }
         Chan *c = (ci < NUM_CH && chans[ci].x != nullptr) ? &chans[ci] : nullptr;
         // only the data stage of a transfer keeps bytes, status stage IN is zero length
         const bool keep = c != nullptr && c->stage == Stage::DATA;
+        uint32_t w0 = 0;
         for (uint16_t i=0; i<bcnt; i+=4) {
             const uint32_t w = otg->FIFO[0][0];
+            if (i == 0) {
+                w0 = w;
+            }
             if (!keep) {
                 continue;
             }
@@ -393,6 +413,7 @@ void AP_USBIP_DWC2::drain_rx()
                 c->overflow = true;
             }
         }
+        dbg('R', ci, st, w0);
         if (c != nullptr) {
             c->rx += bcnt;
         }
@@ -468,6 +489,7 @@ AP_USBIP_DWC2::Next AP_USBIP_DWC2::packet_done(uint8_t ci)
 void AP_USBIP_DWC2::finish(uint8_t ci, Next next)
 {
     Chan &c = chans[ci];
+    dbg('F', ci, uint32_t(next) | (uint32_t(c.stage) << 8), c.x ? c.x->actual : 0xFFFF);
     switch (next) {
     case Next::NONE:
         break;
@@ -514,6 +536,9 @@ void AP_USBIP_DWC2::poll()
             continue;
         }
         const uint32_t hcint = hc.HCINT;
+        if (hcint != 0) {
+            dbg(c.state == State::HALTING ? 'h' : 'I', ci, hcint, hc.HCTSIZ);
+        }
         if (c.state == State::HALTING) {
             if ((hcint & HCINT_CHH) || (hc.HCCHAR & HCCHAR_CHENA) == 0) {
                 hc.HCINT = hcint;
