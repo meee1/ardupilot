@@ -426,6 +426,13 @@ void AP_USBIP::handle_op(SocketAPM *s)
         put_be16_ptr(&buf[2], OP_REP_IMPORT);
         for (auto &d : devs) {
             if (d.exported() && d.client == nullptr && strcmp(busid, d.busid) == 0) {
+                // start each client with a freshly reset device, as if just plugged in:
+                // a previous client can leave it wedged (e.g. mass storage waiting for a
+                // reset recovery the Windows client never sends)
+                d.ok = reset_device(d);
+                if (!d.ok) {
+                    break;
+                }
                 if (send_all(s, buf, 8 + fill_udev(d, &buf[8], false))) {
                     d.client = s;
                     GCS_SEND_TEXT(MAV_SEVERITY_INFO, "usbip: %s attached by client", d.busid);
